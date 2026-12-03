@@ -184,7 +184,7 @@ for epoch in range(epochs):
     acc = correct / len(test_loader.dataset)
     avg_loss = total_loss / len(test_loader.dataset)
     print(f'>>> Epoch {epoch} 结果: loss={avg_loss:.4f}, acc={acc:.4f}')
-    ```
+```
 
 ### 3.3 结果分析
 
