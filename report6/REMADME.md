@@ -187,7 +187,8 @@ for epoch in range(epochs):
 ```
 
 ### 3.3 结果分析
-
+运行结果：
+<img width="563" height="507" alt="image" src="https://github.com/user-attachments/assets/70130ddf-ca3a-4312-8342-5a3e56ff4c4b" />
 
 损失函数（Loss）下降明显：从 Epoch 0 到 Epoch 1，无论是训练集还是测试集，交叉熵损失（Loss）均出现了显著下降（测试集 Loss 从 2.13 降至 1.67）。这表明经过少量样本的微调，预训练的 Inception-v3 模型已经开始适应 Fashion-MNIST 的数据分布，特征提取能力得到了有效激活。
 
