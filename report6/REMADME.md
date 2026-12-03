@@ -47,6 +47,9 @@ train_loader = torch.utils.data.DataLoader(Subset(train_full, train_idx),
 test_loader = torch.utils.data.DataLoader(Subset(test_full, test_idx),
                                     batch_size=batch_size, shuffle=False)
 ```
+执行完之后
+<img width="791" height="180" alt="image" src="https://github.com/user-attachments/assets/abd1e87b-a2d4-4af0-8d35-bbfabe1118c2" />
+
 
 ### 2.3 加载官方 Inception-v3 并替换分类头
 直接调用 models.inception_v3 并加载 Inception_V3_Weights.DEFAULT 官方预训练权重。由于原模型在 ImageNet 上为 1000 类分类，而本任务为 10 类，因此仅替换最后的全连接层 fc，将其输出维度改为 10。优化器采用 Adam，学习率设为 1e-4。
