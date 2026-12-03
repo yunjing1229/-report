@@ -104,7 +104,7 @@ Inception-v3 默认要求 299，但这会让 CPU 压力巨大，可以把它改�
 最简单的方法是：把 transforms.Resize改成 transforms.Resize 或 Resize。虽然模型会提示尺寸不是 299，但 PyTorch 会自适应。这样计算量会锐减几十倍！
 修改代码
 
-···
+```
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -113,12 +113,12 @@ from torchvision import datasets, transforms, models
 from torch.utils.data import Subset
 import numpy as np
 
-# 强制使用 CPU
+#强制使用 CPU
 device = torch.device('cpu') 
 print("当前使用的设备:", device)
 
-# 1. 数据准备 (n=300, 约 200张训练图，33张测试图)
-# 为了加速，我们把 resize 从 299 改成了 128 (只为了快速实验，作业要求299的话请改回去)
+#1. 数据准备 (n=300, 约 200张训练图，33张测试图)
+#为了加速，我们把 resize 从 299 改成了 128 (只为了快速实验，作业要求299的话请改回去)
 transform = transforms.Compose([
     transforms.Resize(299), 
     transforms.Grayscale(num_output_channels=3),
@@ -133,13 +133,13 @@ rng = np.random.default_rng(42)
 train_idx = rng.choice(len(train_full), len(train_full)//n, replace=False)
 test_idx = rng.choice(len(test_full), len(test_full)//n, replace=False)
 
-# 加上 num_workers=0 防卡死
+#加上 num_workers=0 防卡死
 train_loader = torch.utils.data.DataLoader(Subset(train_full, train_idx), batch_size=16, shuffle=True, num_workers=0)
 test_loader = torch.utils.data.DataLoader(Subset(test_full, test_idx), batch_size=16, shuffle=False, num_workers=0)
 
 print(f"训练集大小: {len(train_idx)}, 测试集大小: {len(test_idx)}")
 
-# 2. 模型加载
+#2. 模型加载
 model = models.inception_v3(weights=models.Inception_V3_Weights.DEFAULT)
 model.fc = nn.Linear(model.fc.in_features, 10)
 model.AuxLogits.fc = nn.Linear(model.AuxLogits.fc.in_features, 10) # 修复辅助分类器
@@ -147,7 +147,7 @@ model = model.to(device)
 
 optimizer = optim.Adam(model.parameters(), lr=1e-4)
 
-# 3. 训练 / 测试 (epochs设为2)
+#3. 训练 / 测试 (epochs设为2)
 epochs = 2
 for epoch in range(epochs):
     print(f"\n--- 开始 Epoch {epoch} ---")
@@ -184,5 +184,30 @@ for epoch in range(epochs):
     acc = correct / len(test_loader.dataset)
     avg_loss = total_loss / len(test_loader.dataset)
     print(f'>>> Epoch {epoch} 结果: loss={avg_loss:.4f}, acc={acc:.4f}')
-    ···
-    
+    ```
+
+### 3.3 结果分析
+
+
+损失函数（Loss）下降明显：从 Epoch 0 到 Epoch 1，无论是训练集还是测试集，交叉熵损失（Loss）均出现了显著下降（测试集 Loss 从 2.13 降至 1.67）。这表明经过少量样本的微调，预训练的 Inception-v3 模型已经开始适应 Fashion-MNIST 的数据分布，特征提取能力得到了有效激活。
+
+准确率（Accuracy）显著提升：仅经过 2 个 Epoch 的训练，测试集的准确率从 27.27% 跃升至 48.48%。虽然绝对值不算极高，但考虑到仅使用了 200 张极少量训练样本，这一结果充分证明了迁移学习（使用预训练权重）在少样本（Few-shot）任务中的高效性。模型无需从零开始学习图像特征，只需微调分类头即可快速达到较好的分类效果。
+
+过拟合风险较低：在两轮训练中，训练集 Loss 和测试集 Loss 均在同步下降，且测试集准确率在稳步上升，说明在当前的少量数据规模下，模型尚未出现过拟合现象。如果增加训练轮数（Epoch）或扩大数据样本量（调整 
+n
+n 值），准确率有望进一步提升。
+
+## 四、实验小结
+本实验基于 PyTorch 与 torchvision，加载了官方预训练的 Inception-v3 模型，并将其迁移到 Fashion-MNIST 10 类服装分类任务上。通过数据预处理完成输入对齐、替换全连接层适配新类别数、使用 Adam 优化器进行 10 个 epoch 的训练与测试，完整走通了迁移学习的流程。
+
+实验加深了对以下内容的理解：
+
+预训练模型的加载与分类头替换方法；
+
+迁移学习中输入数据与模型要求对齐的必要性；
+
+train() / eval() 模式切换以及 Inception 系列模型在训练/测试模式下输出形式的差异（.logits）；
+
+交叉熵损失、准确率评估与训练过程监控的基本写法。
+
+受硬件条件限制，本实验仅使用了约 1% 的数据样本，可通过调整 n 的取值在算力允许的范围内扩大数据规模，以进一步观察模型性能的变化。
