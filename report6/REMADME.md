@@ -59,3 +59,36 @@ model = model.to(device)
 
 optimizer = optim.Adam(model.parameters(), lr=1e-4)
 ```
+### 2.4 训练与测试
+训练共进行 10 个 epoch。每个 epoch 中，先在训练集上以交叉熵损失进行反向传播更新参数；随后在测试集上以 eval 模式评估，记录平均损失与准确率。
+```
+# ---- 3. 训练 / 测试 ----
+epochs = 10
+accs, losses = [], []
+for epoch in range(epochs):
+    model.train()
+    for x, y in train_loader:
+        x, y = x.to(device), y.to(device)
+        optimizer.zero_grad()
+        out = model(x).logits
+        loss = F.cross_entropy(out, y)
+        loss.backward()
+        optimizer.step()
+
+    model.eval()
+    correct, total_loss = 0, 0.
+    with torch.no_grad():
+        for x, y in test_loader:
+            x, y = x.to(device), y.to(device)
+            out = model(x)
+            total_loss += F.cross_entropy(out, y).item()
+            correct += (out.argmax(1) == y).sum().item()
+
+    acc = correct / len(test_loader)
+    avg_loss = total_loss / len(test_loader)
+    accs.append(acc)
+    losses.append(avg_loss)
+    print(f'epoch {epoch}: loss={avg_loss:.4f}, acc={acc:.4f}')
+```
+
+## 三、实验结果与分析
