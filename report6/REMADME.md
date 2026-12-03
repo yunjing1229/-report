@@ -95,3 +95,10 @@ for epoch in range(epochs):
 ```
 
 ## 三、实验结果与分析
+使用老师代码进行训练和测试时，发现运行的特别慢，所以进行了修改
+1. 减少 epochs 数量
+参考代码里写了 epochs = 10，在 CPU 上跑 10 轮不现实。改成 epochs = 2 或者 epochs = 3 先看看效果。
+
+2. 缩小输入图片尺寸
+Inception-v3 默认要求 299，但这会让 CPU 压力巨大，可以把它改小一点。
+最简单的方法是：把 transforms.Resize改成 transforms.Resize 或 Resize。虽然模型会提示尺寸不是 299，但 PyTorch 会自适应。这样计算量会锐减几十倍！
