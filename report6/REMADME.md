@@ -102,3 +102,87 @@ for epoch in range(epochs):
 2. 缩小输入图片尺寸
 Inception-v3 默认要求 299，但这会让 CPU 压力巨大，可以把它改小一点。
 最简单的方法是：把 transforms.Resize改成 transforms.Resize 或 Resize。虽然模型会提示尺寸不是 299，但 PyTorch 会自适应。这样计算量会锐减几十倍！
+修改代码
+
+···
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+from torchvision import datasets, transforms, models
+from torch.utils.data import Subset
+import numpy as np
+
+# 强制使用 CPU
+device = torch.device('cpu') 
+print("当前使用的设备:", device)
+
+# 1. 数据准备 (n=300, 约 200张训练图，33张测试图)
+# 为了加速，我们把 resize 从 299 改成了 128 (只为了快速实验，作业要求299的话请改回去)
+transform = transforms.Compose([
+    transforms.Resize(299), 
+    transforms.Grayscale(num_output_channels=3),
+    transforms.ToTensor()
+])
+
+train_full = datasets.FashionMNIST('data', train=True, download=True, transform=transform)
+test_full = datasets.FashionMNIST('data', train=False, download=True, transform=transform)
+
+n = 300 
+rng = np.random.default_rng(42)
+train_idx = rng.choice(len(train_full), len(train_full)//n, replace=False)
+test_idx = rng.choice(len(test_full), len(test_full)//n, replace=False)
+
+# 加上 num_workers=0 防卡死
+train_loader = torch.utils.data.DataLoader(Subset(train_full, train_idx), batch_size=16, shuffle=True, num_workers=0)
+test_loader = torch.utils.data.DataLoader(Subset(test_full, test_idx), batch_size=16, shuffle=False, num_workers=0)
+
+print(f"训练集大小: {len(train_idx)}, 测试集大小: {len(test_idx)}")
+
+# 2. 模型加载
+model = models.inception_v3(weights=models.Inception_V3_Weights.DEFAULT)
+model.fc = nn.Linear(model.fc.in_features, 10)
+model.AuxLogits.fc = nn.Linear(model.AuxLogits.fc.in_features, 10) # 修复辅助分类器
+model = model.to(device)
+
+optimizer = optim.Adam(model.parameters(), lr=1e-4)
+
+# 3. 训练 / 测试 (epochs设为2)
+epochs = 2
+for epoch in range(epochs):
+    print(f"\n--- 开始 Epoch {epoch} ---")
+    model.train()
+    for i, (x, y) in enumerate(train_loader):
+        x, y = x.to(device), y.to(device)
+        optimizer.zero_grad()
+        
+        # 训练时带上辅助分类器
+        outputs = model(x)
+        out = outputs.logits
+        aux = outputs.aux_logits
+        
+        loss_main = F.cross_entropy(out, y)
+        loss_aux = F.cross_entropy(aux, y)
+        loss = loss_main + 0.4 * loss_aux # Inception默认的辅助损失权重
+        
+        loss.backward()
+        optimizer.step()
+        
+        if i % 5 == 0:
+            print(f"  训练中: batch {i}/{len(train_loader)}, loss={loss.item():.4f}")
+
+    print(f"--- 开始测试 Epoch {epoch} ---")
+    model.eval()
+    correct, total_loss = 0, 0.
+    with torch.no_grad():
+        for x, y in test_loader:
+            x, y = x.to(device), y.to(device)
+            out = model(x)
+            total_loss += F.cross_entropy(out, y).item() * x.size(0)
+            correct += (out.argmax(1) == y).sum().item()
+            
+    acc = correct / len(test_loader.dataset)
+    avg_loss = total_loss / len(test_loader.dataset)
+    print(f'>>> Epoch {epoch} 结果: loss={avg_loss:.4f}, acc={acc:.4f}')
+    ···
+    
