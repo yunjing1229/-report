@@ -8,8 +8,8 @@
 
 在 Fashion-MNIST 数据集上完成 10 类服装图像的分类任务，并分析训练过程与结果。
 
-# 二、实验内容与步骤
-## 2.1 导入依赖包
+## 二、实验内容与步骤
+### 2.1 导入依赖包
 实验基于 PyTorch 框架，使用 torchvision 提供的官方 Inception-v3 模型及预训练权重，并用 torchsummary 查看网络结构。
 ```
 #%%
@@ -24,4 +24,38 @@ import numpy as np
 
 batch_size = 16
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+```
+### 2.2 数据准备：Fashion-MNIST 转为 3×299×299
+Inception-v3 要求输入为 3 通道、299×299 的图像。Fashion-MNIST 原始图像为 1 通道 28×28，因此需要进行尺寸缩放与灰度转三通道的预处理。同时，出于硬件条件限制，仅按比例抽取部分数据（n=100，即取约 1% 的样本）进行训练与测试。
+```
+# ---- 1. 数据: Fashion-MNIST 3x299x299, 仅取 n % ----
+transform = transforms.Compose([
+    transforms.Resize(299),
+    transforms.Grayscale(num_output_channels=3),
+    transforms.ToTensor()
+])
+train_full = datasets.FashionMNIST('data', train=True, download=True, transform=transform)
+test_full = datasets.FashionMNIST('data', train=False, download=True, transform=transform)
+
+n = 100  # 根据硬件实际情况选取不同比例的数据
+rng = np.random.default_rng(42)
+train_idx = rng.choice(len(train_full), len(train_full)//n, replace=False)
+test_idx = rng.choice(len(test_full), len(test_full)//n, replace=False)
+
+train_loader = torch.utils.data.DataLoader(Subset(train_full, train_idx),
+                                    batch_size=batch_size, shuffle=True)
+test_loader = torch.utils.data.DataLoader(Subset(test_full, test_idx),
+                                    batch_size=batch_size, shuffle=False)
+```
+
+### 2.3 加载官方 Inception-v3 并替换分类头
+直接调用 models.inception_v3 并加载 Inception_V3_Weights.DEFAULT 官方预训练权重。由于原模型在 ImageNet 上为 1000 类分类，而本任务为 10 类，因此仅替换最后的全连接层 fc，将其输出维度改为 10。优化器采用 Adam，学习率设为 1e-4。
+
+```
+# ---- 2. 导入官方 Inception-v3和权重, 只换 fc ----
+model = models.inception_v3(weights=models.Inception_V3_Weights.DEFAULT)
+model.fc = nn.Linear(model.fc.in_features, 10)
+model = model.to(device)
+
+optimizer = optim.Adam(model.parameters(), lr=1e-4)
 ```
