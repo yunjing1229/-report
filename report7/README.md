@@ -23,3 +23,18 @@
 本实验采用微调策略，将 model.fc 替换为 10 类线性层，预训练模型用 lr=1e-4，无预训练模型用 lr=1e-3。
 
 ## 四、实验内容与代码
+### 4.1 主实验：预训练 ResNet-18 训练与评估
+#### 4.1.1 导入必要库
+```
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import confusion_matrix
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+from torch.utils.data import Subset, DataLoader
+from torchvision import datasets, transforms, models
+```
