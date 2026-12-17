@@ -24,245 +24,161 @@
 
 ## 四、实验内容与代码
 ### 4.1 主实验：预训练 ResNet-18 训练与评估
-#### 4.1.1 导入必要库
 ```
-import os
+# ============================================================
+# 实验7：ResNet-18（主实验）—— 加速版
+# 改动：cudnn.benchmark / DataLoader 多进程 / pin_memory /
+#       batch 增大 / 混合精度（GPU 时）/ 原生 summary
+# ============================================================
+import os, time
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.metrics import confusion_matrix
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch.utils.data import Subset, DataLoader
 from torchvision import datasets, transforms, models
-```
-#### 4.1.2 设置超参数与设备
-```
-# ============ 2. 超参数与设备 ============
-batch_size = 16
+
+
+# ---- 原生 summary（零依赖）----
+def summary(model, input_size=(3, 224, 224), device=None, batch_size=1, **kwargs):
+    if device is None:
+        device = next(model.parameters()).device
+    device = torch.device(device)
+    model = model.to(device); model.eval()
+    hooks, records = [], []
+    def _hook(name):
+        def fn(m, i, o):
+            if isinstance(o, torch.Tensor):
+                records.append((name, tuple(o.shape[1:]), sum(p.numel() for p in m.parameters())))
+            else:
+                records.append((name, str(type(o)), sum(p.numel() for p in m.parameters())))
+        return fn
+    for name, m in model.named_modules():
+        if len(list(m.children())) == 0 and not isinstance(m, nn.Identity):
+            hooks.append(m.register_forward_hook(_hook(name)))
+    with torch.no_grad():
+        model(torch.randn(batch_size, *input_size, device=device))
+    for h in hooks: h.remove()
+    print("=" * 70)
+    print(f"{'Layer (type)':<30}{'Output Shape':<25}{'Param #':>10}")
+    print("=" * 70)
+    total = 0
+    for name, shape, n in records:
+        total += n
+        print(f"{name:<30}{str(shape):<25}{n:>10,}")
+    print("=" * 70)
+    print(f"Total params: {total:,}")
+    print(f"Trainable params: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}")
+    print(f"Non-trainable params: {sum(p.numel() for p in model.parameters() if not p.requires_grad):,}")
+    print("=" * 70)
+    return total
+
+
+# ============ 超参数与设备 ============
+batch_size = 64          # [加速] 16 -> 64（显存不足可改 32）
 epochs = 10
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-os.makedirs("res", exist_ok=True)          # [修改] 提前创建保存目录，避免 savefig 报错
-```
-#### 4.1.3 加载数据与预处理
-由于 ResNet-18 预训练权重在 ImageNet 上训练，标准输入为 3×224×224，因此需对 28×28 单通道 MNIST 图像做预处理：
+torch.backends.cudnn.benchmark = True   # [加速] 自动选最快卷积算法
+os.makedirs("res", exist_ok=True)
+print(f"Using device: {device}, cuda={torch.cuda.is_available()}")
 
-```
-# ============ 3. 数据加载与预处理 ============
+# ============ 数据 ============
 transform = transforms.Compose([
-    transforms.Resize(224),
-    transforms.Grayscale(num_output_channels=3),   # 单通道 -> 三通道，匹配预训练权重
+    transforms.Grayscale(num_output_channels=3),
+    transforms.Resize(224),             # 预训练权重必须 224
     transforms.ToTensor()
 ])
-
 train_full = datasets.FashionMNIST(root='data', train=True,  download=True, transform=transform)
 test_full  = datasets.FashionMNIST(root='data', train=False, download=True, transform=transform)
 
-n = 5                                   # 使用 1/n 的数据
+n = 5
 rng = np.random.default_rng(42)
 train_idx = rng.choice(len(train_full), len(train_full) // n, replace=False)
 test_idx  = rng.choice(len(test_full),  len(test_full)  // n, replace=False)
-
 train_dataset = Subset(train_full, train_idx)
 test_dataset  = Subset(test_full,  test_idx)
 
-train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-test_loader  = DataLoader(test_dataset,  batch_size=batch_size, shuffle=False)
-```
-#### 4.1.4 导入官方模型并替换分类头
-```
-# ============ 4. 导入官方模型 ============
-model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-model.fc = nn.Linear(model.fc.in_features, 10)     # 替换分类头为 10 类
+# [加速] num_workers / pin_memory；Windows 下 num_workers 太大可能报错，用 2
+num_workers = 2 if os.name == 'nt' else 4
+train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True,
+                          num_workers=num_workers, pin_memory=(device.type == 'cuda'))
+test_loader  = DataLoader(test_dataset,  batch_size=batch_size, shuffle=False,
+                          num_workers=num_workers, pin_memory=(device.type == 'cuda'))
+
+# ============ 模型 ============
+try:
+    model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
+except AttributeError:
+    model = models.resnet18(pretrained=True)
+model.fc = nn.Linear(model.fc.in_features, 10)
 model = model.to(device)
 optimizer = optim.Adam(model.parameters(), lr=1e-4)
-summary(model, input_size=(3, 224, 224))
-```
-#### 4.1.5 训练与测试
-```
-# ============ 5. 训练与测试 ============
+
+summary(model, input_size=(3, 224, 224), batch_size=1)
+
+# [加速] GPU 时启用混合精度
+use_amp = (device.type == 'cuda')
+scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
+
+# ============ 训练与测试 ============
 accs, losses = [], []
+all_preds, all_labels = [], []
+
+t_start = time.time()
 for epoch in range(epochs):
-    # ---- 训练 ----
     model.train()
     for x, y in train_loader:
-        x, y = x.to(device), y.to(device)
+        x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
         optimizer.zero_grad()
-        out = model(x)
-        loss = F.cross_entropy(out, y)
-        loss.backward()
-        optimizer.step()
+        with torch.cuda.amp.autocast(enabled=use_amp):
+            out = model(x)
+            loss = F.cross_entropy(out, y)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
 
-    # ---- 测试 ----
     model.eval()
     correct, total_loss = 0, 0.0
     all_preds, all_labels = [], []
     with torch.no_grad():
         for x, y in test_loader:
-            x, y = x.to(device), y.to(device)
-            out = model(x)
-            total_loss += F.cross_entropy(out, y).item()
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+            with torch.cuda.amp.autocast(enabled=use_amp):
+                out = model(x)
+            total_loss += F.cross_entropy(out, y, reduction='sum').item()
             preds = out.argmax(1)
             correct += (preds == y).sum().item()
-            all_preds.extend(preds.cpu().numpy())
-            all_labels.extend(y.cpu().numpy())
+            all_preds.extend(preds.detach().cpu().numpy())
+            all_labels.extend(y.detach().cpu().numpy())
 
     acc = correct / len(test_dataset)
-    avg_loss = total_loss / len(test_loader)
-    accs.append(acc)
-    losses.append(avg_loss)
-    print(f"Epoch [{epoch+1}/{epochs}] Loss: {avg_loss:.4f} Acc: {acc:.4f}")
-```
-#### 4.1.6 训练结果可视化
-```
-# ============ 6. 训练结果可视化 ============
+    avg_loss = total_loss / len(test_dataset)
+    accs.append(acc); losses.append(avg_loss)
+    print(f"Epoch [{epoch+1}/{epochs}] Loss: {avg_loss:.4f} Acc: {acc:.4f} "
+          f"({time.time()-t_start:.1f}s)")
+
+# ============ 可视化 ============
 plt.figure(figsize=(10, 4))
 plt.subplot(1, 2, 1)
-plt.plot(losses, marker='o')
-plt.title("Test Loss Curve");     plt.xlabel("Epoch"); plt.ylabel("Loss")
+plt.plot(losses, marker='o'); plt.title("Test Loss Curve"); plt.xlabel("Epoch"); plt.ylabel("Loss")
 plt.subplot(1, 2, 2)
-plt.plot(accs, marker='o')
-plt.title("Test Accuracy Curve"); plt.xlabel("Epoch"); plt.ylabel("Accuracy")
-plt.tight_layout()
-plt.savefig("res/resnet18_loss_acc.png")
-plt.show()
-```
-#### 4.1.7 混淆矩阵
-```
-# ============ 7. 混淆矩阵 ============
-class_names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']
-cm = confusion_matrix(all_labels, all_preds)
+plt.plot(accs, marker='o'); plt.title("Test Accuracy Curve"); plt.xlabel("Epoch"); plt.ylabel("Accuracy")
+plt.tight_layout(); plt.savefig("res/resnet18_loss_acc.png"); plt.show()
 
+class_names = ['0','1','2','3','4','5','6','7','8','9']
+cm = confusion_matrix(all_labels, all_preds)
 plt.figure(figsize=(8, 6))
 sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
             xticklabels=class_names, yticklabels=class_names)
-plt.xlabel("Predicted Label"); plt.ylabel("True Label")
-plt.title("Confusion Matrix")
-plt.tight_layout()
-plt.savefig("res/resnet18_confusion_matrix.png")
-plt.show()
+plt.xlabel("Predicted Label"); plt.ylabel("True Label"); plt.title("Confusion Matrix")
+plt.tight_layout(); plt.savefig("res/resnet18_confusion_matrix.png"); plt.show()
 ```
 ### 4.2 迁移学习对比实验（code2.py）
 #### 4.2.1 导入库、超参数与数据
 ```
-# ============ 导入库 ============
-import torch
-import torch.nn as nn
-import torch.optim as optim
-import torch.nn.functional as F
-from torchvision import datasets, transforms, models
-from torch.utils.data import Subset, DataLoader
-import numpy as np
-import matplotlib.pyplot as plt
-from torchsummary import summary
-from sklearn.metrics import confusion_matrix
-import seaborn as sns
-import os
 
-# ============ 超参数与设备 ============
-batch_size = 16
-epochs = 10
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-os.makedirs("res", exist_ok=True)
-
-# ============ 数据 ============
-transform = transforms.Compose([
-    transforms.Resize(224),
-    transforms.Grayscale(num_output_channels=3),
-    transforms.ToTensor()
-])
-train_full = datasets.FashionMNIST('data', train=True,  download=True, transform=transform)
-test_full  = datasets.FashionMNIST('data', train=False, download=True, transform=transform)
-
-n = 10                                    # 选取 1/n 的数据
-rng = np.random.default_rng(42)
-train_idx = rng.choice(len(train_full), len(train_full) // n, replace=False)
-test_idx  = rng.choice(len(test_full),  len(test_full)  // n, replace=False)
-
-train_dataset = Subset(train_full, train_idx)    # [修改] 显式命名，便于取 len
-test_dataset  = Subset(test_full,  test_idx)
-train_loader  = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-test_loader   = DataLoader(test_dataset,  batch_size=batch_size, shuffle=False)
-```
-#### 4.2.2 训练函数（有/无预训练权重）
-```
-# ============ 训练函数 ============
-def train_model(use_pretrained=True):
-    """训练 ResNet-18 模型并返回测试结果"""
-    if use_pretrained:
-        print("\n=== 使用预训练权重 ===")
-        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-        lr = 1e-4
-    else:
-        print("\n=== 不使用预训练权重 ===")
-        model = models.resnet18(weights=None)
-        lr = 1e-3
-
-    model.fc = nn.Linear(model.fc.in_features, 10)
-    model = model.to(device)
-    optimizer = optim.Adam(model.parameters(), lr=lr)
-
-    print("\n模型结构摘要:")
-    summary(model, input_size=(3, 224, 224))
-
-    accs, losses = [], []
-    for epoch in range(epochs):
-        # --- 训练 ---
-        model.train()
-        for x, y in train_loader:
-            x, y = x.to(device), y.to(device)
-            optimizer.zero_grad()
-            out = model(x)
-            loss = F.cross_entropy(out, y)
-            loss.backward()
-            optimizer.step()
-
-        # --- 测试 ---
-        model.eval()
-        correct, total_loss = 0, 0.0
-        all_preds, all_labels = [], []
-        with torch.no_grad():
-            for x, y in test_loader:
-                x, y = x.to(device), y.to(device)
-                out = model(x)
-                total_loss += F.cross_entropy(out, y).item()
-                preds = out.argmax(1)
-                correct += (preds == y).sum().item()
-                all_preds.extend(preds.cpu().numpy())
-                all_labels.extend(y.cpu().numpy())
-
-        acc = correct / len(test_dataset)       # [修改] 统一用 test_dataset
-        avg_loss = total_loss / len(test_loader)
-        accs.append(acc)
-        losses.append(avg_loss)
-        print(f"Epoch [{epoch+1}/{epochs}] Loss: {avg_loss:.4f} Acc: {acc:.4f}")
-
-    return accs, losses, model, all_labels, all_preds
-```
-#### 4.2.3 运行对比与可视化
-```
-# ============ 运行对比 ============
-accs_no_pretrain, losses_no_pretrain, model_no_pretrain, labels_no_pretrain, preds_no_pretrain = train_model(use_pretrained=False)
-accs_pretrain,    losses_pretrain,    model_pretrain,    labels_pretrain,    preds_pretrain    = train_model(use_pretrained=True)
-
-# ============ 对比可视化 ============
-plt.figure(figsize=(14, 5))
-
-plt.subplot(1, 2, 1)
-plt.plot(losses_pretrain,    'o-', label='With Pretrained Weights',    color='red')
-plt.plot(losses_no_pretrain, 's-', label='Without Pretrained Weights', color='green')
-plt.title("Test Loss Curve Comparison", fontsize=14, fontweight='bold')
-plt.xlabel("Epoch"); plt.ylabel("Loss"); plt.legend(); plt.grid(True, alpha=0.3)
-
-plt.subplot(1, 2, 2)
-plt.plot(accs_pretrain,    'o-', label='With Pretrained Weights',    color='red')
-plt.plot(accs_no_pretrain, 's-', label='Without Pretrained Weights', color='green')
-plt.title("Test Accuracy Curve Comparison", fontsize=14, fontweight='bold')
-plt.xlabel("Epoch"); plt.ylabel("Accuracy"); plt.legend(); plt.grid(True, alpha=0.3)
-
-plt.tight_layout()
-plt.savefig("res/resnet18_loss_acc_comparison.png")
-plt.show()
-```
