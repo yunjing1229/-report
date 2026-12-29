@@ -361,6 +361,10 @@ plt.tight_layout(); plt.savefig("res/resnet18_loss_acc_comparison.png"); plt.sho
 ### 迁移学习对比
 <img width="402" height="148" alt="image" src="https://github.com/user-attachments/assets/efbb67d8-2874-4db6-9e6a-2b03f1eaecb7" />
 <img width="428" height="82" alt="image" src="https://github.com/user-attachments/assets/815c6b23-337f-4dca-b56c-fa2ed63718fc" />
+<img width="376" height="145" alt="ed75ae8002a27d86ca4cd80bbc9b3a9" src="https://github.com/user-attachments/assets/62833efb-46fd-4b43-ab99-2953c4f64821" />
+
+<img width="187" height="78" alt="image" src="https://github.com/user-attachments/assets/33eac0e1-f3d6-4c36-9634-d8a785fef05b" />
+
 
 
 
