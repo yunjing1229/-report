@@ -82,6 +82,102 @@ class Autoencoder(nn.Module):
         x = self.decoder(x)
         return x
   ```
+
+  ### 3. 实例化模型、损失函数与优化器
+
+本节完成模型实例化、损失函数定义与优化器配置：
+
+- **模型实例化**：创建 `Autoencoder` 对象，包含编码器与解码器两部分
+- **损失函数**：采用均方误差（`MSELoss`），衡量重建图像与原始图像在像素层面的差异，适用于连续像素值的回归/重建任务
+- **优化器**：采用 `Adam` 优化器，学习率设为 `1e-3`，用于更新编码器与解码器中的全部可训练参数
+
+```python
+model = Autoencoder()
+criterion = nn.MSELoss()
+optimizer = optim.Adam(model.parameters(), lr=1e-3)
+```
+### 4. 载入 MNIST 数据集
+
+使用 `torchvision.datasets.MNIST` 加载 MNIST 手写数字训练集，并通过 `transforms.ToTensor()` 将 PIL 图像转换为张量，同时把像素值归一化到 0~1 区间，便于网络输入与 MSE 损失计算。
+
+- **数据预处理**：`transforms.ToTensor()`，将 28×28 灰度图转为 `[1, 28, 28]` 张量，像素值归一化到 0~1
+- **数据集**：`MNIST`，`root='./data'`，`train=True`，首次运行自动下载
+- **数据加载器**：`DataLoader`，`batch_size=64`，`shuffle=True`，训练时按批次打乱读取
+
+```python
+transform = transforms.Compose([transforms.ToTensor()])
+train_dataset = datasets.MNIST(root='./data', train=True, download=True, transform=transform)
+train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
+```
+### 5. 训练模型
+
+训练轮数设为 20 轮。每个 batch 的处理流程如下：
+
+1. 从 `train_loader` 取出 `inputs`，丢弃标签（自编码器不需要类别标签）
+2. 将 `[batch_size, 1, 28, 28]` 的图像展平为 `[batch_size, 784]`
+3. 前向传播：`outputs = model(inputs)`，得到重建输出
+4. 计算重建损失：`loss = criterion(outputs, inputs)`，标签即输入本身
+5. `optimizer.zero_grad()` 清零上一步梯度
+6. `loss.backward()` 反向传播计算梯度
+7. `optimizer.step()` 更新编码器与解码器参数
+
+每轮训练结束后打印当前 epoch 的损失值，用于观察收敛情况。
+
+```python
+num_epochs = 20
+for epoch in range(num_epochs):
+    for data in train_loader:
+        inputs, _ = data
+        inputs = inputs.view(inputs.size(0), -1)  # 展平图片
+
+        # 前向传播
+        outputs = model(inputs)
+        loss = criterion(outputs, inputs)
+
+        # 反向传播和优化
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+print(f'Epoch [{epoch+1}/{num_epochs}], Loss: {loss.item():.4f}')
+```
+### 6. 可视化重建图像
+
+定义 `visualize_reconstruction` 函数，用于将模型重建结果与原始图像并列展示：
+
+- `model.eval()`：切换为评估模式，关闭 Dropout / BatchNorm 的训练态行为
+- `images.view(images.size(0), -1)`：将 `[N, 1, 28, 28]` 展平为 `[N, 784]`
+- `with torch.no_grad()`：关闭梯度计算，仅做前向推理，节省显存并加速
+- `reconstructions = model(images)`：得到重建输出
+- `reconstructions.view(..., 1, 28, 28)`：将重建结果还原为图像格式
+- `plt.subplot(2, rows, ...)`：绘制 2 行 × rows 列子图，上行为原始图像、下行为重建图像，逐列对比
+
+```python
+def visualize_reconstruction(model, images, rows=10):
+    model.eval()  # 将模型设置为评估模式
+    images = images.view(images.size(0), -1)  # 展平图片
+    with torch.no_grad():
+        reconstructions = model(images)
+
+    # 将重建的图像转换回图片格式
+    reconstructions = reconstructions.view(reconstructions.size(0), 1, 28, 28)
+    plt.figure(figsize=(15, 5))
+    for i in range(rows):
+        plt.subplot(2, rows, i+1)
+        plt.imshow(images[i].reshape(28, 28), cmap='gray')
+        plt.axis('off')
+        plt.subplot(2, rows, rows+i+1)
+        plt.imshow(reconstructions[i].reshape(28, 28), cmap='gray')
+        plt.axis('off')
+    plt.show()
+```
+最后从训练集中取一个 batch 的图像并可视化重建结果：
+```
+python
+images, _ = next(iter(train_loader))
+visualize_reconstruction(model, images, rows=5)
+```
+
 ## 三、实验结果与分析
 
 ### 1. 训练损失变化
