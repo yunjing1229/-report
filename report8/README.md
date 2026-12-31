@@ -178,6 +178,13 @@ images, _ = next(iter(train_loader))
 visualize_reconstruction(model, images, rows=5)
 ```
 
+运行结果：
+<img width="474" height="603" alt="c1c5db305a679e4ea893fcbd12a04ca" src="https://github.com/user-attachments/assets/76343a57-9b27-4537-b934-71cc7a9f29db" />
+<img width="1204" height="519" alt="329b780d44de00a5cb144d1586e21d1" src="https://github.com/user-attachments/assets/489031ef-417d-4f0e-b988-362403bbcee4" />
+
+
+
+
 ## 三、实验结果与分析
 
 ### 1. 训练损失变化
