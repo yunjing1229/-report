@@ -49,6 +49,7 @@ import torch.optim as optim
 from torchvision import datasets, transforms
 from torch.utils.data import DataLoader
 import matplotlib.pyplot as plt
+```
 
 ### 2. 定义自编码器模型
 
