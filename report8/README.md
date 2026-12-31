@@ -81,7 +81,7 @@ class Autoencoder(nn.Module):
         x = self.encoder(x)
         x = self.decoder(x)
         return x
-      ```
+  ```
 ## 三、实验结果与分析
 
 ### 1. 训练损失变化
