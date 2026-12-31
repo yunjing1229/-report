@@ -49,3 +49,34 @@ import torch.optim as optim
 from torchvision import datasets, transforms
 from torch.utils.data import DataLoader
 import matplotlib.pyplot as plt
+
+### 2. 定义自编码器模型
+
+自编码器由编码器和解码器两部分组成：
+
+- **编码层**：将展平后的 28×28=784 维输入逐步压缩为 128 维、64 维，使用 ReLU 激活函数，得到低维潜在表示
+- **解码层**：将 64 维潜在表示逐步还原为 128 维、784 维，最后一层使用 Sigmoid 函数以确保输出像素值落在 0 到 1 之间，与输入数据分布匹配
+
+```python
+class Autoencoder(nn.Module):
+    def __init__(self):
+        super(Autoencoder, self).__init__()
+        # 编码层
+        self.encoder = nn.Sequential(
+            nn.Linear(28 * 28, 128),
+            nn.ReLU(),
+            nn.Linear(128, 64),
+            nn.ReLU()
+        )
+        # 解码层
+        self.decoder = nn.Sequential(
+            nn.Linear(64, 128),
+            nn.ReLU(),
+            nn.Linear(128, 28 * 28),
+            nn.Sigmoid()
+        )
+
+    def forward(self, x):
+        x = self.encoder(x)
+        x = self.decoder(x)
+        return x
